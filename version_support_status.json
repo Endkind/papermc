@@ -1,11 +1,12 @@
 {
-    "generated_at": "2026-12-08T00:29:47.163765Z",
+    "generated_at": "2026-12-09T00:30:08.439513Z",
     "counts": {
         "supported": 66,
-        "unsupported": 2,
+        "unsupported": 3,
         "disabled": 2
     },
     "versions": {
+        "26.4": "unsupported",
         "26.4-rc-2": "unsupported",
         "26.4-rc-1": "unsupported",
         "26.3": "supported",
