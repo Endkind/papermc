@@ -23,6 +23,7 @@ from utils.minecraft import MinecraftHelper
 class TestCleanup(Enum):
     CLEAN_BEFORE = "before"
     CLEAN_AFTER = "after"
+    CLEAN_ON_SUCCESS = "success"
     CLEAN_ONLY = "only"
 
 
@@ -59,15 +60,21 @@ def main():
     if args.clean is TestCleanup.CLEAN_BEFORE:
         _clean_test_environment()
 
-    if args.versions:
-        result = test_all(versions=args.versions, progress=args.progress)
-    else:
-        result = test_all(progress=args.progress)
+    try:
+        if args.versions:
+            result = test_all(versions=args.versions, progress=args.progress)
+        else:
+            result = test_all(progress=args.progress)
+    except KeyboardInterrupt:
+        result = Err("Test process interrupted by user.")
 
     if args.clean is TestCleanup.CLEAN_AFTER:
         _clean_test_environment()
 
     if is_ok(result):
+        if args.clean is TestCleanup.CLEAN_ON_SUCCESS:
+            _clean_test_environment()
+
         logging.info(f"Test process succeeded: {result.unwrap()}")
     else:
         logging.error(f"Test process failed: {result.unwrap_err()}")
