@@ -1,7 +1,7 @@
-import argparse
 import logging
 import shutil
 import time
+from enum import Enum
 from pathlib import Path
 from typing import List
 from uuid import UUID, uuid4
@@ -14,18 +14,58 @@ from tqdm.contrib.logging import logging_redirect_tqdm
 from config.docker import DockerConfig
 from config.test import TestConfig
 from logger import setup_logging
-from utils import DockerHelper, MinecraftHelper, discover_versions, get_default_argparse
+from utils import discover_versions
+from utils.args import Args, ArgsArguments, Argument, get_args
+from utils.docker import DockerHelper
+from utils.minecraft import MinecraftHelper
+
+
+class TestCleanup(Enum):
+    CLEAN_BEFORE = "before"
+    CLEAN_AFTER = "after"
+    CLEAN_ONLY = "only"
+
+
+class TestArgs(Args):
+    versions: list[str] | None = None
+    clean: TestCleanup | None = None
 
 
 def main():
-    args = get_args()
+    args: TestArgs = get_args(
+        ArgsArguments(
+            args_model=TestArgs,
+            description="Test a version(s) of PaperMC Docker image.",
+            arguments={
+                "versions": Argument(
+                    help="The version(s) to test. If omitted, all versions will be tested.",
+                    kwargs={"nargs": "*"},
+                ),
+                "clean": Argument(
+                    name_or_flags=["--clean"],
+                    help="Specify when to clean the test environment or perform cleanup only.",
+                ),
+            },
+        )
+    )
 
     setup_logging(args.verbosity)
 
-    if args.version:
-        result = test_all(args.version, args.progress)
+    if args.clean is TestCleanup.CLEAN_ONLY:
+        _clean_test_environment()
+        logging.info("Cleanup completed. Exiting.")
+        exit(0)
+
+    if args.clean is TestCleanup.CLEAN_BEFORE:
+        _clean_test_environment()
+
+    if args.versions:
+        result = test_all(versions=args.versions, progress=args.progress)
     else:
         result = test_all(progress=args.progress)
+
+    if args.clean is TestCleanup.CLEAN_AFTER:
+        _clean_test_environment()
 
     if is_ok(result):
         logging.info(f"Test process succeeded: {result.unwrap()}")
@@ -34,20 +74,13 @@ def main():
         exit(1)
 
 
-# region args
-def get_args() -> argparse.Namespace:
-    parser = get_default_argparse("Test a version(s) of PaperMC Docker image.")
+def _clean_test_environment():
+    logging.info("Cleaning test environment...")
+    shutil.rmtree(TestConfig.TEST_PATH, ignore_errors=True)
+    logging.info("Test environment cleaned.")
 
-    parser.add_argument(
-        "version",
-        nargs="*",
-        help="The version(s) to test. If omitted, all versions will be tested.",
-    )
-
-    return parser.parse_args()
-
-
-# endregion args
+    if TestConfig.TEST_PATH.exists():
+        logging.warning(f"Test path '{TestConfig.TEST_PATH}' still exists after cleanup.")
 
 
 def _setup_test_environment(path: Path = TestConfig.TEST_PATH) -> None:
@@ -63,15 +96,13 @@ def _setup_test_environment(path: Path = TestConfig.TEST_PATH) -> None:
     eula_file.chmod(0o666)
 
 
-def _cleanup_test_environment(
-    container: Container, path: Path = TestConfig.TEST_PATH
-) -> None:
+def _cleanup_test_environment(container: Container, path: Path = TestConfig.TEST_PATH) -> None:
     DockerHelper.remove(container, force=True)
 
     shutil.rmtree(path, ignore_errors=True)
 
 
-def test(tag: str, progress: bool = False) -> Result[str, str]:
+def test(tag: str, *, progress: bool = False) -> Result[str, str]:
     uuid: UUID = uuid4()
     path = TestConfig.TEST_PATH / str(uuid)
     while path.exists():
@@ -136,9 +167,11 @@ def test(tag: str, progress: bool = False) -> Result[str, str]:
     return Ok(f"Docker image '{image_name}' tested successfully")
 
 
-def test_all(
-    versions: List[str] | None = None, progress: bool = False
-) -> Result[str, str]:
+def test_all(versions: List[str] | None = None, *, progress: bool = False) -> Result[str, str]:
+    """
+    Test all available Docker images by auto-discovering available configurations.
+    """
+
     if versions is None:
         versions = discover_versions()
 
@@ -166,14 +199,15 @@ def test_all(
         ) as progress_bar:
             for version in versions:
                 logging.info(f"--- Testing {DockerConfig.IMAGE_NAME}:{version} ---")
-                result = test(version, progress)
+                result = test(version, progress=progress)
 
                 if is_ok(result):
                     logging.info(f"✅ {result.unwrap()}")
+                    logging.info("")
                     success_count += 1
                 else:
                     logging.error(f"❌ {result.unwrap_err()}")
-                logging.info("")
+                    logging.error("")
                 progress_bar.update(1)
 
     if success_count < len(versions):

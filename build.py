@@ -1,4 +1,3 @@
-import argparse
 import logging
 import os
 import subprocess
@@ -10,16 +9,32 @@ from tqdm.contrib.logging import logging_redirect_tqdm
 
 from config.docker import DockerConfig
 from logger import setup_logging
-from utils import discover_versions, get_default_argparse
+from utils import discover_versions
+from utils.args import Args, ArgsArguments, Argument, get_args
+
+
+class BuildArgs(Args):
+    versions: list[str] | None = None
 
 
 def main():
-    args = get_args()
+    args: BuildArgs = get_args(
+        ArgsArguments(
+            args_model=BuildArgs,
+            description="Build a version(s) of PaperMC Docker image.",
+            arguments={
+                "versions": Argument(
+                    help="The version(s) to build. If omitted, all versions will be built.",
+                    kwargs={"nargs": "*"},
+                )
+            },
+        )
+    )
 
     setup_logging(args.verbosity)
 
-    if args.version:
-        result = build_all(args.version, args.progress)
+    if args.versions:
+        result = build_all(versions=args.versions, progress=args.progress)
     else:
         result = build_all(progress=args.progress)
 
@@ -28,22 +43,6 @@ def main():
     elif is_err(result):
         logging.error(f"Build process failed: {result.unwrap_err()}")
         exit(1)
-
-
-# region args
-def get_args() -> argparse.Namespace:
-    parser = get_default_argparse("Build a version(s) of PaperMC Docker image.")
-
-    parser.add_argument(
-        "version",
-        nargs="*",
-        help="The version(s) to build. If omitted, all versions will be built.",
-    )
-
-    return parser.parse_args()
-
-
-# endregion args
 
 
 # region build
@@ -90,12 +89,13 @@ def build(tag: str) -> Result[str, str]:
         return Err(f"Unexpected error: {str(e)}")
 
 
-def build_all(
-    versions: List[str] = discover_versions(), progress: bool = False
-) -> Result[str, str]:
+def build_all(versions: List[str] | None = None, *, progress: bool = False) -> Result[str, str]:
     """
     Build all available Docker images by auto-discovering available configurations.
     """
+
+    if versions is None:
+        versions = discover_versions()
 
     if not versions:
         return Err("No build configurations found!")
@@ -129,6 +129,7 @@ def build_all(
                     success_count += 1
                 else:
                     logging.error(f"❌ {result.unwrap_err()}")
+                    logging.error("")
                 progress_bar.update(1)
 
     if success_count < len(versions):
