@@ -3,9 +3,9 @@ from pathlib import Path
 from typing import List, Optional, Tuple, Union
 
 import docker
-from docker.errors import APIError, DockerException, ImageNotFound, NotFound
+from docker.errors import APIError, DockerException, ImageNotFound
 from docker.models.containers import Container
-from result import Err, Ok, Result, is_err, is_ok
+from result import Err, Ok, Result
 from tqdm import tqdm
 
 
@@ -15,26 +15,22 @@ class DockerHelper:
         image_name: str,
         *,
         container_name: Optional[str] = None,
-        ports: List[Tuple[int, int]] = None,
+        ports: Optional[List[Tuple[int, int]]] = None,
         volumes: Optional[List[Tuple[Union[str, Path], str]]] = None,
         auto_remove: bool = False,
     ) -> Result[Container, str]:
-        client = docker.from_env()
-
         try:
+            client = docker.from_env()
+
             docker_ports = None
             docker_volumes = None
 
             if ports:
-                docker_ports = {
-                    f"{container_port}/tcp": host_port
-                    for host_port, container_port in ports
-                }
+                docker_ports = {f"{container_port}/tcp": host_port for host_port, container_port in ports}
 
             if volumes:
                 docker_volumes = {
-                    host_path: {"bind": container_path, "mode": "rw"}
-                    for host_path, container_path in volumes
+                    host_path: {"bind": container_path, "mode": "rw"} for host_path, container_path in volumes
                 }
 
             container = client.containers.create(
@@ -119,6 +115,8 @@ class DockerHelper:
         except DockerException as e:
             return Err(f"Docker error: {e}")
 
+        return Ok(False)
+
     @staticmethod
     def is_healthy(
         container: Container,
@@ -140,11 +138,7 @@ class DockerHelper:
                     container.reload()
 
                     if container.status == "running":
-                        health_status = (
-                            container.attrs.get("State", {})
-                            .get("Health", {})
-                            .get("Status")
-                        )
+                        health_status = container.attrs.get("State", {}).get("Health", {}).get("Status")
                         if health_status == "healthy":
                             return Ok(True)
 
@@ -161,9 +155,7 @@ class DockerHelper:
             return Err(f"Docker error: {e}")
 
     @staticmethod
-    def remove(
-        container: Union[Container, str], force: bool = False
-    ) -> Result[None, str]:
+    def remove(container: Union[Container, str], force: bool = False) -> Result[None, str]:
         try:
             if isinstance(container, str):
                 client = docker.from_env()
